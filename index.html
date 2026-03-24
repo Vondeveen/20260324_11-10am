@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>Matter Insight Engine</title>
+<meta name="theme-color" content="#1c1c1a"/>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%231c1c1a'/><text x='16' y='22' text-anchor='middle' font-family='Georgia' font-size='16' fill='white'>M</text></svg>"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500&family=DM+Sans:wght@300;400;500&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
+<link rel="stylesheet" href="./src/styles/main.css"/>
+</head>
+<body>
+<div id="tl-tooltip"></div>
+
+<div class="shell">
+
+<!-- ═══ SIDEBAR ═══ -->
+<aside class="sidebar">
+  <div class="wordmark">Matter Insight <em>Engine</em></div>
+
+  <div>
+    <span class="field-label">Saved matters</span>
+    <div id="matter-list" style="display:flex;flex-direction:column;gap:3px;margin-bottom:6px"></div>
+    <button class="btn" style="font-size:.72rem;gap:4px;padding:4px 8px" onclick="newMatter()">+ New matter</button>
+  </div>
+
+  <hr class="div"/>
+
+  <div>
+    <label class="field-label" for="api-key">Groq API key</label>
+    <input class="mono" type="password" id="api-key" placeholder="gsk_…" oninput="store.setApiKey(this.value)"/>
+    <a class="hint" href="https://console.groq.com/keys" target="_blank" style="display:block;margin-top:4px">Get free key at console.groq.com ↗</a>
+  </div>
+
+  <div>
+    <label class="field-label" for="matter-name">Matter name</label>
+    <input type="text" id="matter-name" placeholder="e.g. Smith v Jones"/>
+  </div>
+
+  <div id="upload-pleadings">
+    <span class="field-label">Pleadings</span>
+    <div class="upload-zone" onclick="triggerUpload('pleadings')">
+      <input type="file" id="file-pleadings" accept=".pdf,.txt,.docx,.md" multiple onchange="handleFiles('pleadings',this.files)"/>
+      <div class="uz-title">Upload files</div>
+      <div class="uz-sub">PDF · TXT · DOCX · MD</div>
+      <div id="files-pleadings"></div>
+    </div>
+    <textarea class="inp" id="txt-pleadings" rows="2" placeholder="Or paste text…" style="margin-top:4px"></textarea>
+  </div>
+
+  <div>
+    <span class="field-label">Defence</span>
+    <div class="upload-zone" onclick="triggerUpload('defence')">
+      <input type="file" id="file-defence" accept=".pdf,.txt,.docx,.md" multiple onchange="handleFiles('defence',this.files)"/>
+      <div class="uz-title">Upload files</div>
+      <div class="uz-sub">PDF · TXT · DOCX · MD</div>
+      <div id="files-defence"></div>
+    </div>
+    <textarea class="inp" id="txt-defence" rows="2" placeholder="Or paste text…" style="margin-top:4px"></textarea>
+  </div>
+
+  <div>
+    <span class="field-label">Document collection</span>
+    <div class="upload-zone" onclick="triggerUpload('docs')">
+      <input type="file" id="file-docs" accept=".pdf,.txt,.docx,.md" multiple onchange="handleFiles('docs',this.files)"/>
+      <div class="uz-title">Upload files</div>
+      <div class="uz-sub">PDF · TXT · DOCX · MD</div>
+      <div id="files-docs"></div>
+    </div>
+    <textarea class="inp" id="txt-docs" rows="2" placeholder="Correspondence, affidavits…" style="margin-top:4px"></textarea>
+  </div>
+
+  <button class="btn btn-primary btn-full" id="run-btn" onclick="runAnalysis()">Analyse matter</button>
+  <div class="status-bar" id="status-bar"></div>
+  <div class="warn" style="margin-top:auto">Machine-assisted draft only. Verify all outputs before relying on them.</div>
+</aside>
+
+<!-- ═══ MAIN ═══ -->
+<div class="main">
+
+  <!-- Topbar -->
+  <div class="topbar">
+    <div style="display:flex;align-items:center;gap:10px">
+      <h2 class="topbar-title" id="topbar-title">Matter analysis</h2>
+      <span class="model-badge" id="model-badge" style="display:none"></span>
+    </div>
+    <div style="display:flex;gap:6px;align-items:center">
+      <button class="btn" onclick="doExportCSV()">CSV</button>
+      <button class="btn" onclick="doExportJSON()">JSON</button>
+      <button class="btn" onclick="doExportPDF()">PDF report</button>
+      <button class="btn" id="dark-btn" onclick="toggleDark()" title="Toggle theme">☾</button>
+      <button class="btn" onclick="store.clearStatus();renderStatus()">✕</button>
+    </div>
+  </div>
+
+  <!-- Metrics -->
+  <div class="metrics" id="metrics-bar">
+    <div class="metric"><div class="metric-val" id="m-total">—</div><div class="metric-lbl">Facts</div></div>
+    <div class="metric"><div class="metric-val" id="m-disputed" style="color:var(--red-text)">—</div><div class="metric-lbl">Disputed</div></div>
+    <div class="metric"><div class="metric-val" id="m-agreed" style="color:var(--green-text)">—</div><div class="metric-lbl">Agreed</div></div>
+    <div class="metric"><div class="metric-val" id="m-missing" style="color:var(--amber-text)">—</div><div class="metric-lbl">Gaps</div></div>
+    <div class="metric"><div class="metric-val" id="m-plaintiff" style="color:var(--blue-text)">—</div><div class="metric-lbl">Plaintiff</div></div>
+    <div class="metric"><div class="metric-val" id="m-defendant" style="color:var(--purple-text)">—</div><div class="metric-lbl">Defendant</div></div>
+  </div>
+
+  <!-- Tab bar -->
+  <div class="tab-bar" id="tab-bar">
+    <button class="tab-btn active" data-tab="briefing">Briefing</button>
+    <button class="tab-btn" data-tab="facts">Fact matrix</button>
+    <button class="tab-btn" data-tab="scorecard">Scorecard</button>
+    <button class="tab-btn" data-tab="timeline">Timeline</button>
+    <button class="tab-btn" data-tab="graph">Conflict graph</button>
+    <button class="tab-btn" data-tab="crossex">Cross-exam</button>
+    <button class="tab-btn" data-tab="missing">Gaps</button>
+    <button class="tab-btn" data-tab="precedent">Precedent gaps</button>
+    <button class="tab-btn" data-tab="drafts">Draft letters</button>
+    <button class="tab-btn" data-tab="documents">Documents</button>
+    <button class="tab-btn" data-tab="workbench">Evidence workbench</button>
+    <button class="tab-btn" data-tab="defensibility">Defensibility</button>
+    <button class="tab-btn" data-tab="chat">Strategy chat</button>
+  </div>
+
+  <!-- Tab content -->
+  <div class="content">
+
+    <div id="tab-briefing" class="tab-panel active">
+      <div id="overview-cards" style="margin-bottom:1rem"></div>
+      <div id="briefing-text" style="font-family:var(--font-d);font-size:.9rem;line-height:1.8;color:var(--text2);font-style:italic">
+        Run analysis to generate the executive briefing.
+      </div>
+      <div id="briefing-review-inline" style="margin-top:1rem;font-size:.78rem;color:var(--text2)"></div>
+    </div>
+
+    <div id="tab-facts" class="tab-panel">
+      <div style="display:flex;gap:5px;margin-bottom:.75rem;flex-wrap:wrap" id="fact-filters">
+        <button class="btn btn-pill active" data-filter="all">All</button>
+        <button class="btn btn-pill" data-filter="Disputed">Disputed</button>
+        <button class="btn btn-pill" data-filter="Agreed">Agreed</button>
+        <button class="btn btn-pill" data-filter="Unclear">Unclear</button>
+      </div>
+      <div style="overflow-x:auto" id="fact-table-wrap"><div class="empty">No facts extracted yet.</div></div>
+      <div class="detail-panel" id="detail-panel">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:.75rem;gap:1rem">
+          <div id="detail-fact" style="font-family:var(--font-d);font-size:.95rem;font-weight:500;line-height:1.4"></div>
+          <button class="btn" style="padding:3px 8px;font-size:.7rem;flex-shrink:0" onclick="closeDetail()">✕</button>
+        </div>
+        <div id="detail-meta" style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:.75rem"></div>
+        <div style="font-size:.65rem;font-weight:500;text-transform:uppercase;letter-spacing:.07em;color:var(--text3);margin-bottom:.4rem">Evidence</div>
+        <ul id="detail-evidence" style="list-style:none;display:flex;flex-direction:column;gap:5px"></ul>
+        <div style="font-size:.65rem;font-weight:500;text-transform:uppercase;letter-spacing:.07em;color:var(--text3);margin:.75rem 0 .3rem">Notes</div>
+        <div id="detail-notes" style="font-size:.78rem;color:var(--text2);line-height:1.6"></div>
+        <div style="display:flex;gap:6px;margin-top:.9rem;flex-wrap:wrap">
+          <button class="btn" onclick="askAboutFact()">Ask AI about this ↗</button>
+          <button class="btn" onclick="crossExFact()">Cross-exam questions ↗</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="tab-scorecard" class="tab-panel">
+      <div class="scorecard-grid" id="scorecard-content"><div class="empty">Run analysis to generate the scorecard.</div></div>
+    </div>
+
+    <div id="tab-timeline" class="tab-panel">
+      <div id="timeline-legend" style="display:flex;gap:1rem;flex-wrap:wrap;margin-bottom:.75rem;font-size:.7rem;color:var(--text3)"></div>
+      <div style="position:relative"><svg id="timeline-svg" style="width:100%;overflow:visible"></svg></div>
+      <div id="timeline-list" style="margin-top:1.5rem;display:grid;grid-template-columns:1fr 1fr;gap:4px"></div>
+    </div>
+
+    <div id="tab-graph" class="tab-panel">
+      <div id="graph-legend" style="display:flex;gap:1rem;flex-wrap:wrap;margin-bottom:.5rem;font-size:.7rem;color:var(--text3)"></div>
+      <p style="font-size:.7rem;color:var(--text3);margin-bottom:.5rem">Drag nodes to rearrange.</p>
+      <svg id="graph-svg" style="width:100%;border-radius:var(--rl);background:var(--bg2)"></svg>
+    </div>
+
+    <div id="tab-crossex" class="tab-panel">
+      <p style="font-size:.78rem;color:var(--text2);margin-bottom:1rem">Select a fact, then generate cross-examination questions for the opposing witness.</p>
+      <div style="display:flex;gap:6px;margin-bottom:1rem">
+        <select class="inp" id="cx-fact-select" style="flex:1"><option value="">Select a fact…</option></select>
+        <button class="btn btn-primary" id="cx-btn" onclick="genCrossEx()">Generate</button>
+      </div>
+      <div id="cx-selected" style="display:none;margin-bottom:.75rem;padding:10px 12px;background:var(--blue-bg);border-radius:var(--r);font-size:.78rem;color:var(--blue-text);border:.5px solid var(--blue-text)"></div>
+      <div id="cx-output" style="display:flex;flex-direction:column;gap:.5rem"></div>
+    </div>
+
+    <div id="tab-missing" class="tab-panel">
+      <div id="missing-content"><div class="empty">Run analysis to generate gap analysis.</div></div>
+    </div>
+
+    <div id="tab-precedent" class="tab-panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem">
+        <p style="font-size:.78rem;color:var(--text2)">Legal issues flagged as research priorities.</p>
+        <button class="btn" onclick="refreshPrecedent()">Refresh</button>
+      </div>
+      <div id="precedent-content"><div class="empty">Run analysis to generate precedent gap analysis.</div></div>
+    </div>
+
+    <div id="tab-drafts" class="tab-panel">
+      <p style="font-size:.78rem;color:var(--text2);margin-bottom:.75rem">One-click AI-drafted correspondence based on your matter facts.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:1rem" id="draft-btns">
+        <button class="btn btn-pill" onclick="genDraft('letter of demand')">Letter of demand</button>
+        <button class="btn btn-pill" onclick="genDraft('without prejudice settlement offer')">WP settlement offer</button>
+        <button class="btn btn-pill" onclick="genDraft('notice to produce documents')">Notice to produce</button>
+        <button class="btn btn-pill" onclick="genDraft('request for further particulars')">Request for particulars</button>
+        <button class="btn btn-pill" onclick="genDraft('mediation proposal letter')">Mediation proposal</button>
+        <button class="btn btn-pill" onclick="genDraft('notice of intention to defend')">Notice of defence</button>
+      </div>
+      <div id="draft-output" style="display:none">
+        <div class="draft-output" id="draft-text"></div>
+        <button class="btn" style="margin-top:.5rem" onclick="copyDraft()">Copy to clipboard</button>
+      </div>
+    </div>
+
+
+
+    <div id="tab-workbench" class="tab-panel">
+      <div class="workbench-grid">
+        <div class="card">
+          <div class="overview-kicker">Evidence heatmap</div>
+          <div id="workbench-issues"></div>
+        </div>
+        <div class="card">
+          <div class="overview-kicker">Document diagnostics</div>
+          <div id="workbench-diagnostics"></div>
+        </div>
+      </div>
+      <div class="card" style="margin-top:1rem">
+        <div style="display:flex;justify-content:space-between;gap:1rem;align-items:center;flex-wrap:wrap;margin-bottom:.75rem">
+          <div>
+            <div class="overview-kicker">Source navigator</div>
+            <div style="font-size:.78rem;color:var(--text2)">Search uploaded materials and jump to the strongest matching excerpts.</div>
+          </div>
+          <input type="text" class="inp" id="workbench-search" placeholder="Search documents, issues, dates, parties…" style="max-width:320px;margin:0"/>
+        </div>
+        <div id="workbench-results"></div>
+      </div>
+      <div class="card" style="margin-top:1rem">
+        <div class="overview-kicker">Activity feed</div>
+        <div id="activity-feed"></div>
+      </div>
+    </div>
+
+    <div id="tab-defensibility" class="tab-panel">
+      <div id="def-content" style="border-left:3px solid var(--border-mid);padding-left:1rem">
+        <p style="font-size:.85rem;line-height:1.75;color:var(--text2);font-style:italic">Run analysis to generate defensibility assessment.</p>
+      </div>
+      <p style="font-size:.68rem;color:var(--text3);margin-top:.75rem">Deliberately cautious. Machine-assisted draft — verify against source materials.</p>
+    </div>
+
+
+    <div id="tab-documents" class="tab-panel">
+      <div id="doc-review-summary"></div>
+      <div class="doc-layout">
+        <div id="doc-list" class="doc-list"></div>
+        <div id="doc-detail"></div>
+      </div>
+    </div>
+
+    <div id="tab-chat" class="tab-panel" style="padding:0">
+      <div class="chat-wrap">
+        <div class="chat-msgs" id="chat-msgs">
+          <div class="chat-msg">
+            <div class="chat-avatar ai">AI</div>
+            <div class="chat-bubble">Hello. I'm your matter strategy assistant. Run an analysis first, then ask me anything about the case — facts, evidence gaps, strategy, or legal arguments.</div>
+          </div>
+        </div>
+        <div class="chat-qp" id="chat-qp">
+          <button class="btn btn-pill" onclick="sendQuick('What are the strongest arguments for the plaintiff?')">Plaintiff strengths</button>
+          <button class="btn btn-pill" onclick="sendQuick('What are the biggest risks for the defendant?')">Defendant risks</button>
+          <button class="btn btn-pill" onclick="sendQuick('What evidence is most critical to obtain before trial?')">Critical evidence</button>
+          <button class="btn btn-pill" onclick="sendQuick('Summarise the key legal issues in dispute.')">Key legal issues</button>
+          <button class="btn btn-pill" onclick="sendQuick('Suggest a settlement strategy.')">Settlement strategy</button>
+        </div>
+        <div class="chat-input-row">
+          <input type="text" class="inp" id="chat-input" placeholder="Ask about strategy, evidence, facts…" style="flex:1;margin:0" onkeydown="if(event.key==='Enter')sendChat()"/>
+          <button class="btn btn-primary" id="chat-send" onclick="sendChat()">Send</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
