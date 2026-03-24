@@ -10,7 +10,7 @@
 export const MODELS = {
   FAST:     'llama-3.1-8b-instant',
   ANALYSIS: 'llama-3.3-70b-versatile',
-  CHAT:     'mixtral-8x7b-32768',
+  CHAT:     'llama-3.3-70b-versatile',
 }
 
 /**
